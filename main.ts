@@ -1,45 +1,52 @@
-// Ember Banner — entry program for the make.fun "Make the best turn-based tactics
-// game" bounty (Node 22, standard library only). The game itself is the
-// static site under game/ (canvas 2D, WebAudio, no network requests);
-// this program hands it in: it copies game/ and screenshots/ beside
-// this file into /output and writes /output/dossier.json with the
-// vendored make.fun library, exactly as the kit requires.
+// Ember Banner hand-in program.
 //
-// Locally:  node serve.ts            (play at http://localhost:8080)
-//           mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+// The playable tactics game lives in game/ as plain static files.
+// This entrypoint assembles the submission folder: it mirrors game/
+// and screenshots/ into the output directory, then asks the vendored
+// make.fun helper to produce dossier.json describing the bundle.
+//
+// Run it with:  MAKEFUN_OUTPUT_DIR=out node main.ts
+// (Without the variable it writes to /output, where the grader looks.)
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { buildDossier, DossierError } from './vendor/makefun-game.ts';
+import type { DossierCaps } from './vendor/makefun-game.ts';
 
-const here = fileURLToPath(new URL('.', import.meta.url));
-const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const repoDir = path.dirname(new URL(import.meta.url).pathname);
+const targetDir = process.env.MAKEFUN_OUTPUT_DIR || '/output';
 
-mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) {
-  cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+function mirrorFolder(name: string): void {
+  const from = path.join(repoDir, name);
+  const into = path.join(targetDir, name);
+  fs.mkdirSync(into, { recursive: true });
+  if (fs.existsSync(from)) {
+    fs.cpSync(from, into, { recursive: true });
+  }
 }
 
-// The scorer's caps, so a local run refuses what the gate would refuse.
-const caps: DossierCaps = {
-  text_max_bytes: 163840,
-  screenshots: { max: 4, max_bytes: 262144 },
+fs.mkdirSync(targetDir, { recursive: true });
+mirrorFolder('game');
+mirrorFolder('screenshots');
+
+// Mirror the gate's size limits locally so a bad bundle fails here first.
+const limits: DossierCaps = {
+  text_max_bytes: 160 * 1024,
+  screenshots: { max: 4, max_bytes: 256 * 1024 },
   game_max_files: 993,
-  game_max_bytes: 50331648,
+  game_max_bytes: 48 * 1024 * 1024,
   game_path_max_bytes: 1000,
 };
 
 try {
-  writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps));
-  console.log('dossier.json written to', out);
-} catch (err) {
-  if (err instanceof DossierError) {
-    console.error('buildDossier refuses this entry:', err.message);
+  const dossierText = buildDossier(targetDir, limits);
+  fs.writeFileSync(path.join(targetDir, 'dossier.json'), dossierText);
+  console.log('Ember Banner dossier ready in ' + targetDir);
+} catch (problem) {
+  if (problem instanceof DossierError) {
+    console.error('dossier refused: ' + problem.message);
     process.exitCode = 1;
   } else {
-    throw err;
+    throw problem;
   }
 }
